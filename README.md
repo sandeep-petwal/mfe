@@ -1,6 +1,66 @@
 # Minimal runtime micro frontend
 
-Two independent pnpm projects; run each command in its own terminal. Node 22.12+ is required (tested with 22.23.5). Use pnpm 12.23.0, pinned in each app’s `packageManager` field.
+A minimal learning project that demonstrates how two independently built React applications compose one page using TypeScript, Vite, and `@module-federation/vite`.
+
+- **Shell (host, port 5000):** owns the page and loads checkout at runtime.
+- **Checkout (remote, port 5001):** exposes a component and also runs standalone.
+- **Two independent pnpm projects:** each has its own package.json and lockfile, with no monorepo tooling.
+
+## Table of contents
+
+- [TL;DR: if you know React](#tldr-if-you-know-react)
+- [What is Module Federation?](#what-is-module-federation)
+- [Start here: two apps, one page](#start-here-two-apps-one-page)
+- [What happens when the shell opens?](#what-happens-when-the-shell-opens)
+- [How the files connect](#how-the-files-connect)
+- [If the apps move into separate repositories](#if-the-apps-move-into-separate-repositories)
+- [How separate production deployments work](#how-separate-production-deployments-work)
+- [Development](#development)
+- [Production preview](#production-preview)
+- [Independent update experiment](#independent-update-experiment)
+- [Verification performed](#verification-performed)
+
+## TL;DR: if you know React
+
+In a normal React app, `import CheckoutPage from "./CheckoutPage"` includes the component in that application's build. Changing checkout means rebuilding and deploying that application.
+
+Here, checkout is a separate React project with its own build. **The shell downloads its component when the page runs, then renders it like a normal React component.**
+
+- **Micro frontends** are the architectural approach: different parts of a frontend can be built and deployed independently.
+- **Module Federation** is the loading mechanism we use: checkout exposes `CheckoutPage`, and the shell loads it through `remoteEntry.js` and the JavaScript chunks it references.
+- **Host** means the app loading the component (`shell`). **Remote** means the app supplying it (`checkout`).
+- `React.lazy` waits for the asynchronous component import; it is a React feature, not Module Federation itself. `Suspense` shows the loading message, and `ErrorBoundary` handles failures.
+- Once loaded, checkout uses ordinary React props, state, hooks, and callbacks. The servers serve code; **the browser runs it**. User details still need to be provided, for example through props, and backend requests still need real authentication.
+- Checkout can publish a compatible update at the same remote URL without rebuilding the shell. This independent release is the main benefit demonstrated here.
+
+**Start with one React app unless you need this independence.** Feature folders and components already provide code organization. Micro frontends add coordination around component contracts, shared dependencies, loading failures, and deployments. They become useful when separate teams need independent ownership and releases; having several developers alone does not require them.
+
+## What is Module Federation?
+
+**Module Federation lets one independently built application load JavaScript modules from another application while it runs.** A module can export a React component, such as our `CheckoutPage`. Micro frontends describe how we split ownership and releases; Module Federation supplies the mechanism that connects the code in this demo.
+
+With an ordinary local import, your build tool finds the component in your project and includes its code in your application's build:
+
+```tsx
+import CheckoutPage from "./CheckoutPage";
+```
+
+With federation, the shell asks for a component published by another project:
+
+```tsx
+const CheckoutPage = lazy(() => import("checkout/CheckoutPage"));
+```
+
+`checkout/CheckoutPage` is a configured remote import, not a local file path or a package the shell installs. Here is how its name connects to the code:
+
+1. Checkout's federation config exposes `"./CheckoutPage": "./src/CheckoutPage.tsx"`.
+2. Shell's federation config maps the remote alias `checkout` to `http://localhost:5001/remoteEntry.js`.
+3. The `@module-federation/vite` plugin prepares those connections during development and builds. Its runtime code in the browser loads the remote entry, coordinates shared dependencies such as React, and obtains the exposed module and its required JavaScript chunks.
+4. The import resolves to the module's exports. `React.lazy` uses its default component export, and React renders `<CheckoutPage onOrder={handleOrder} />` like an ordinary component.
+
+`remoteEntry.js` is generated JavaScript that provides access to the remote's exposed modules. You do not write it yourself or copy checkout's source into shell. Checkout must serve the entry and the other generated files it needs.
+
+**Federation loads code; React renders the UI.** The downloaded component runs in the shell's browser page and can receive props and call callbacks normally. Federation does not supply user authentication, backend APIs, or automatic compatibility between changing component interfaces.
 
 ## Start here: two apps, one page
 
@@ -12,16 +72,16 @@ Imagine the shell is a shop's outer page and checkout is a section supplied by a
 flowchart LR
     S["Shell server<br/>localhost:5000"] -->|"Sends shell HTML and JavaScript"| B
     C["Checkout server<br/>localhost:5001"] -->|"Sends checkout JavaScript when requested"| B
-    B["Your browser<br/>One page containing shell + checkout"]
+    B["Browser<br/>One page containing shell + checkout"]
 ```
 
-You open **only `http://localhost:5000`** to use the combined page. The browser obtains code from both servers. Checkout appears inside the shell's React tree, on the same page. It is not an iframe or a redirect.
+Open **`http://localhost:5000`** to use the combined page. The browser obtains code from both servers. Checkout appears inside the shell's React tree, on the same page. It is not an iframe or a redirect.
 
-### What happens when you open the shell?
+### What happens when the shell opens?
 
 ```mermaid
 sequenceDiagram
-    participant U as You
+    participant U as User
     participant B as Browser
     participant S as Shell server :5000
     participant C as Checkout server :5001
@@ -48,9 +108,10 @@ The network requests above load frontend code. The order callback is a normal fu
 | `checkout/vite.config.ts` | Publishes that component under the public name `./CheckoutPage` and creates `remoteEntry.js`. |
 | `shell/vite.config.ts` | Tells the shell that the name `checkout` points to `http://localhost:5001/remoteEntry.js`. |
 | `shell/src/App.tsx` | Uses `lazy(() => import("checkout/CheckoutPage"))` and passes the order callback. |
+| `checkout/src/CheckoutPage.module.css` | Styles the component with scoped class names, so its styles load in standalone and host modes. |
 | `shell/src/remotes.d.ts` | Describes the remote component's props for TypeScript. It does not fetch or validate the deployed code. |
 
-`remoteEntry.js` is the entry point to checkout's published modules. Think of it as a directory: the federation runtime uses it to find and load the component code. You must serve checkout's other generated files too, not just this entry file.
+`remoteEntry.js` is the entry point to checkout's published modules. Think of it as a directory: the federation runtime uses it to find and load the component code. The checkout server must also serve the other generated files referenced by this entry.
 
 `Suspense` supplies the waiting message. `ErrorBoundary` supplies **Checkout is unavailable** if loading or rendering fails. The two apps share React and React DOM as singletons so they can render together using compatible shared dependencies.
 
@@ -69,7 +130,7 @@ flowchart TD
         SD --> SP["Open localhost:5000"]
     end
     CD -->|"Keep checkout server running"| SP
-    SP --> RESULT["Shell loads your local checkout<br/>Test appearance and onOrder callback together"]
+    SP --> RESULT["Shell loads local checkout<br/>Test appearance and onOrder callback together"]
 ```
 
 For everyday checkout work, the checkout team can run only its own app. For integration testing in this simple setup, a developer clones both repositories and runs both servers. Opening checkout directly works because `onOrder` is optional; the shell supplies it when integrating the component.
@@ -102,13 +163,15 @@ Each pipeline builds and uploads its own app. Production hosting serves the gene
 4. On a fresh page load, the browser fetches the updated checkout entry and component, subject to the hosting cache configuration.
 5. The user sees **Checkout v2** inside the shell. An already open page does not automatically replace its loaded component.
 
-This works because the shell loads checkout at runtime. It does not copy the checkout implementation into the shell's build. You can try the same process locally using the independent update experiment below.
+This works because the shell loads checkout at runtime. It does not copy the checkout implementation into the shell's build. The independent update experiment below reproduces this process locally.
 
 Teams still agree on a **component contract**: keep the module name, default component export, and expected props compatible. Changing `onOrder(qty: number)` to accept a different value requires coordination with the shell team. A heading change does not.
 
 For production, configure cross-origin access, refresh the remote entry promptly, and retain older hashed chunks long enough for existing sessions to finish loading. Keep a previous checkout release available for rollback. These hosting details support independent releases; they are not implemented by the demo itself.
 
 ## Development
+
+Requires Node 22.12+ (tested with 22.23.5) and pnpm 12.23.0, pinned in each app’s `packageManager` field. Run the following commands in two separate terminals.
 
 ```sh
 cd checkout
@@ -149,6 +212,8 @@ With both previews running, change `Checkout v1` to `Checkout v2` in `checkout/s
 Stop checkout and refresh the shell to see `Checkout is unavailable`. Restart checkout and refresh to recover. Stop each server with Ctrl+C.
 
 ## Verification performed
+
+The initial demo was checked with the following scenarios:
 
 - Both `pnpm build` commands passed (strict TypeScript plus Vite).
 - Browser verified dev federation, standalone checkout, quantity increment, and order callback.
