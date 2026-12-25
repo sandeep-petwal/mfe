@@ -1,0 +1,68 @@
+/* CSS Modules keep checkout's class names separate from the shell's styles.
+   Import here so styles travel with the exposed component, including in shell. */
+.card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 600px;
+  padding: clamp(24px, 5vw, 36px);
+  border: 1px solid #dce5e1;
+  border-radius: 20px;
+  background: #fff;
+  color: #20362d;
+  font-family: system-ui, sans-serif;
+  box-shadow: 0 12px 32px #20362d08;
+}
+.eyebrow {
+  margin: 0 0 10px;
+  color: #527565;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.heading {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: -.04em;
+}
+.description {
+  margin: 12px 0 28px;
+  color: #596c63;
+  line-height: 1.6;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.quantity, .primary {
+  min-height: 46px;
+  padding: 12px 20px;
+  border: 1px solid #d3dfd8;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.quantity {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  color: #20362d;
+  background: #f5f8f6;
+}
+.primary {
+  color: white;
+  background: #25634c;
+  border-color: #25634c;
+}
+.quantity:hover {
+  background: #e9f1ec;
+}
+.primary:hover {
+  background: #194b38;
+}
+.quantity:focus-visible, .primary:focus-visible {
+  outline: 3px solid #73a6ee;
+  outline-offset: 3px;
+}
